@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>J.A.R.V.I.S.</title>
+<meta name="claude:search" content="A Jarvis-style voice assistant in the browser, inspired by Iron Man. A glowing arc-reactor interface listens to your voice or typed commands and answers out loud: time, date, math, jokes, timers, device status, and opening websites or searches.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#04101c;--panel:#0a2236;--line:#1b5f86;--glow:#38d6ff;--hot:#ffb347;--text:#d6f3ff;--dim:#7ba9bf;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% 28%,#0b3250 0,var(--bg) 62%);color:var(--text);font-family:"Rajdhani","Segoe UI",system-ui,sans-serif;font-size:18px;display:flex;flex-direction:column;align-items:center}
+main{width:100%;max-width:680px;padding:20px 18px 28px;display:flex;flex-direction:column;align-items:center;gap:18px}
+h1{margin:0;font-weight:500;letter-spacing:.38em;font-size:22px;color:var(--glow);text-shadow:0 0 14px var(--glow)}
+#core{position:relative;width:min(70vw,280px);aspect-ratio:1;cursor:pointer;border:0;background:none;padding:0;border-radius:50%}
+#core:focus-visible{outline:2px solid var(--hot);outline-offset:6px}
+#core svg{width:100%;height:100%;overflow:visible}
+.ring{transform-origin:150px 150px;fill:none;stroke:var(--glow)}
+.r1{animation:spin 18s linear infinite}.r2{animation:spin 11s linear infinite reverse}.r3{animation:spin 30s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#glow{fill:var(--glow);filter:drop-shadow(0 0 16px var(--glow));transform-origin:150px 150px;transition:transform .15s}
+body.listening #glow{fill:var(--hot);filter:drop-shadow(0 0 22px var(--hot));animation:pulse 1s ease-in-out infinite}
+body.speaking #glow{animation:pulse .45s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.22)}}
+@media (prefers-reduced-motion:reduce){.ring,#glow{animation:none!important}}
+#state{color:var(--dim);min-height:1.4em;font-size:17px;text-align:center}
+#log{width:100%;height:240px;overflow-y:auto;border:1px solid var(--line);background:rgba(10,34,54,.7);padding:12px 14px;border-radius:4px;display:flex;flex-direction:column;gap:9px}
+.m{max-width:88%;line-height:1.35;word-wrap:break-word}
+.u{align-self:flex-end;color:var(--hot);text-align:right}
+.j{align-self:flex-start;color:var(--text)}
+.j::before{content:"Jarvis: ";color:var(--glow)}
+#bar{display:flex;gap:8px;width:100%}
+#txt{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:11px 12px;font:inherit;border-radius:4px}
+#txt:focus-visible,button:focus-visible{outline:2px solid var(--glow);outline-offset:2px}
+button.b{background:var(--panel);border:1px solid var(--glow);color:var(--glow);padding:0 16px;font:inherit;border-radius:4px;cursor:pointer}
+button.b:hover{background:var(--glow);color:var(--bg)}
+#hints{color:var(--dim);font-size:15px;text-align:center;line-height:1.5;max-width:560px}
+</style>
+</head>
+<body>
+<main>
+<h1>J.A.R.V.I.S.</h1>
+<button id="core" aria-label="Tap to talk to Jarvis">
+<svg viewBox="0 0 300 300" aria-hidden="true">
+<circle class="ring r3" cx="150" cy="150" r="142" stroke-width="1.5" stroke-dasharray="3 9"/>
+<circle class="ring r1" cx="150" cy="150" r="120" stroke-width="5" stroke-dasharray="60 24" opacity=".85"/>
+<circle class="ring r2" cx="150" cy="150" r="94" stroke-width="2.5" stroke-dasharray="14 10"/>
+<circle class="ring" cx="150" cy="150" r="68" stroke-width="1.5" opacity=".6"/>
+<polygon id="glow" points="150,100 193,125 193,175 150,200 107,175 107,125" opacity=".92"/>
+</svg>
+</button>
+<div id="state" role="status" aria-live="polite">Tap the reactor to wake me.</div>
+<div id="log" aria-live="polite"></div>
+<div id="bar">
+<input id="txt" type="text" placeholder="Type a command" aria-label="Type a command" autocomplete="off">
+<button class="b" id="send">Send</button>
+</div>
+<div id="hints">Ask me anything: “explain black holes”, “plan my day”, “write a message to my boss”, “set a timer for 2 minutes”, “open YouTube”, “search for Iron Man suit design”, “system status”.</div>
+</main>
+<script>
+(function(){
+var log=document.getElementById('log'),stateEl=document.getElementById('state'),txt=document.getElementById('txt');
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition,rec=null,busy=false;
+var jokes=["I would tell you a UDP joke, but you might not get it.","Why do programmers prefer dark mode? Because light attracts bugs.","I told the arc reactor a joke. It found it electrifying.","There are 10 kinds of people: those who understand binary, and those who don’t."];
+var sites={youtube:"https://www.youtube.com",google:"https://www.google.com",wikipedia:"https://www.wikipedia.org",github:"https://github.com",maps:"https://maps.google.com",gmail:"https://mail.google.com"};
+
+function add(cls,t){var d=document.createElement('div');d.className='m '+cls;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight}
+function speak(t){
+add('j',t);
+if(!window.speechSynthesis)return;
+speechSynthesis.cancel();
+var u=new SpeechSynthesisUtterance(t),v=speechSynthesis.getVoices().filter(function(x){return /en-GB/i.test(x.lang)&&/male|daniel|google uk english male/i.test(x.name)})[0]||speechSynthesis.getVoices().filter(function(x){return /^en/i.test(x.lang)})[0];
+if(v)u.voice=v;u.rate=.98;u.pitch=.82;
+u.onstart=function(){document.body.classList.add('speaking')};
+u.onend=u.onerror=function(){document.body.classList.remove('speaking')};
+speechSynthesis.speak(u);
+}
+function setState(t){stateEl.textContent=t}
+function num(s){var w={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,fifteen:15,twenty:20,thirty:30,sixty:60};return w[s]!==undefined?w[s]:parseFloat(s)}
+
+function handle(raw){
+var q=raw.toLowerCase().replace(/^(hey |ok |okay )?jarvis[, ]*/,'').trim();
+add('u',raw);
+var m;
+if(!q){return speak("Yes, sir? I'm listening.")}
+if(/^(hi|hello|hey)\b/.test(q)){var h=new Date().getHours();return speak((h<12?"Good morning":h<18?"Good afternoon":"Good evening")+". All systems are online. How may I help?")}
+if(/who are you|your name/.test(q))return speak("I am Jarvis, a browser-based voice assistant inspired by the one in Iron Man. I can't run a suit, but I can handle a few things for you.");
+if(/time/.test(q)&&!/timer/.test(q)&&q.length<28)return speak("It is "+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+".");
+if(/date|day is it|today/.test(q)&&q.length<28)return speak("Today is "+new Date().toLocaleDateString([], {weekday:'long',year:'numeric',month:'long',day:'numeric'})+".");
+if(/joke|funny/.test(q))return speak(jokes[Math.floor(Math.random()*jokes.length)]);
+if(m=q.match(/timer for (\S+) (second|minute|hour)/)){var n=num(m[1]),ms=n*({second:1,minute:60,hour:3600}[m[2]])*1000;if(!isFinite(ms))return speak("I couldn't read that duration.");setTimeout(function(){speak("Sir, your "+m[1]+" "+m[2]+" timer is complete.")},ms);return speak("Timer set for "+m[1]+" "+m[2]+(n==1?"":"s")+".")}
+if(/status|diagnostic|battery/.test(q)){var go=function(b){speak("Systems nominal. "+(navigator.onLine?"Network connected.":"Network offline.")+" "+(navigator.hardwareConcurrency||"Several")+" processor cores available."+(b?" Battery at "+Math.round(b.level*100)+" percent"+(b.charging?", charging.":"."):""))};
+if(navigator.getBattery){navigator.getBattery().then(go,function(){go()})}else go();return}
+if(m=q.match(/^(?:search|google|look up)(?: for)? (.+)/)){speak("Searching for "+m[1]+".");window.open("https://www.google.com/search?q="+encodeURIComponent(m[1]),"_blank");return}
+if(m=q.match(/^(?:open|launch|go to) (.+)/)){var k=m[1].replace(/\s/g,'');var url=sites[k]||(/\./.test(k)?"https://"+k:null);if(!url)return speak("I don't know "+m[1]+". Try saying search for, instead.");speak("Opening "+m[1]+".");window.open(url,"_blank");return}
+if(/weather/.test(q)){speak("Pulling up the forecast.");window.open("https://www.google.com/search?q=weather","_blank");return}
+var expr=q.replace(/what('| i)?s|calculate|how much is|equals?|\?/g,'').replace(/plus/g,'+').replace(/minus/g,'-').replace(/(times|multiplied by|x)/g,'*').replace(/(divided by|over)/g,'/').replace(/\s+/g,'');
+if(/^[\d.+\-*/()]+$/.test(expr)&&/\d/.test(expr)&&/[+\-*/]/.test(expr)){try{var r=Function('"use strict";return ('+expr+')')();if(isFinite(r))return speak("The answer is "+(Math.round(r*1e6)/1e6)+".")}catch(e){}}
+ask(raw);
+}
+
+var hist=[];
+function ask(t){
+setState("Thinking…");
+claude.use('sample').then(function(sample){
+if(!sample){speak("My AI link isn't available here. Open this page on claude.ai and allow it.");return}
+var past=hist.slice(-12).map(function(h){return (h.r==='u'?'User: ':'Jarvis: ')+h.t}).join('\n');
+var prompt="You are Jarvis, a calm, witty, loyal voice assistant like the one in Iron Man. Address the user as sir or ma'am only occasionally. Your reply is spoken aloud: use 1 to 3 short plain sentences, no markdown, no lists, no emojis. Answer any question, help with ideas, writing, advice, and planning. Use tools when the user wants to open a site, search the web, or set a timer. Current date and time: "+new Date().toString()+".\n\nConversation so far:\n"+past+"\n\nUser: "+t+"\nJarvis:";
+var tools=[
+{name:'open_url',description:'Open a website in a new tab',inputSchema:{type:'object',properties:{url:{type:'string'}},required:['url']},execute:function(i){if(!/^https:\/\//.test(i.url))throw new Error('https only');window.open(i.url,'_blank');return 'opened'}},
+{name:'search_web',description:'Open a Google search in a new tab',inputSchema:{type:'object',properties:{query:{type:'string'}},required:['query']},execute:function(i){window.open('https://www.google.com/search?q='+encodeURIComponent(i.query),'_blank');return 'opened'}},
+{name:'set_timer',description:'Set a spoken timer',inputSchema:{type:'object',properties:{seconds:{type:'number'},label:{type:'string'}},required:['seconds']},execute:function(i){var s=Math.min(Math.max(i.seconds,1),86400);setTimeout(function(){speak('Your '+(i.label||'timer')+' is complete.')},s*1000);return 'timer set for '+s+' seconds'}}
+];
+return sample(prompt,{cache:false,tools:tools}).then(function(r){var a=(r.text||'').trim()||'Done.';hist.push({r:'u',t:t},{r:'j',t:a});speak(a)});
+}).catch(function(e){speak(e&&e.code==='rate_limited'?'I need a moment. Too many requests.':'I could not reach my AI core. Try again.')});
+}
+
+function listen(){
+if(!SR){setState("Voice input isn't supported in this browser. Type instead.");return}
+if(busy)return;
+rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.maxAlternatives=1;var final='';
+rec.onstart=function(){busy=true;document.body.classList.add('listening');setState("Listening…")};
+rec.onresult=function(e){var t='';for(var i=0;i<e.results.length;i++){t+=e.results[i][0].transcript;if(e.results[i].isFinal)final=t}setState("“"+t+"”")};
+rec.onerror=function(e){setState(e.error==='not-allowed'||e.error==='service-not-allowed'?"Microphone blocked. Allow mic access, or type instead.":"I didn't catch that. Tap and try again.")};
+rec.onend=function(){busy=false;document.body.classList.remove('listening');if(final){setState("Processing…");handle(final);setTimeout(function(){setState("Tap the reactor to talk.")},1500)}};
+try{rec.start()}catch(e){busy=false}
+}
+document.getElementById('core').addEventListener('click',function(){if(window.speechSynthesis)speechSynthesis.cancel();listen()});
+function send(){var v=txt.value.trim();if(!v)return;txt.value='';handle(v)}
+document.getElementById('send').addEventListener('click',send);
+txt.addEventListener('keydown',function(e){if(e.key==='Enter')send()});
+if(window.speechSynthesis)speechSynthesis.getVoices();
+add('j',"Online and ready. Tap the reactor and speak, or type a command.");
+})();
+</script>
+</body>
+</html>
